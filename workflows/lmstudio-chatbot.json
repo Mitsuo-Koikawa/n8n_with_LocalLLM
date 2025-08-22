@@ -1,0 +1,88 @@
+{
+  "name": "LM Studio Chatbot (Webhook)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lmstudio-chatbot",
+        "responseMode": "responseNode",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              },
+              {
+                "name": "Access-Control-Allow-Headers",
+                "value": "*"
+              }
+            ]
+          }
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        280,
+        260
+      ],
+      "id": "Webhook"
+    },
+    {
+      "parameters": {
+        "functionCode": "const input = $json;\n\nconst {\n  message,\n  system,\n  history,\n  temperature = 0.7,\n  max_tokens = 512,\n  model = 'local-model',\n  stop,\n  top_p,\n  presence_penalty,\n  frequency_penalty,\n} = input;\n\nif (!message) {\n  return [{ json: { error: 'Missing \"message\" in request body.' }, pairedItem: { item: 0 } }];\n}\n\nconst messages = [];\nif (system) messages.push({ role: 'system', content: String(system) });\nif (Array.isArray(history)) {\n  for (const m of history) {\n    if (m && ['system','user','assistant'].includes(m.role) && typeof m.content === 'string') {\n      messages.push({ role: m.role, content: m.content });\n    }\n  }\n}\nmessages.push({ role: 'user', content: String(message) });\n\nconst req = {\n  method: 'POST',\n  url: 'http://localhost:1234/v1/chat/completions',\n  body: {\n    model,\n    messages,\n    temperature,\n    max_tokens,\n    stream: false,\n  },\n  json: true,\n  headers: {}\n};\n\nif (stop) req.body.stop = stop;\nif (typeof top_p === 'number') req.body.top_p = top_p;\nif (typeof presence_penalty === 'number') req.body.presence_penalty = presence_penalty;\nif (typeof frequency_penalty === 'number') req.body.frequency_penalty = frequency_penalty;\n\nconst res = await this.helpers.httpRequest(req);\nconst content = (res.choices && res.choices[0] && res.choices[0].message && res.choices[0].message.content) || '';\n\nreturn [{ json: { reply: content, raw: res } }];"
+      },
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 2,
+      "position": [
+        560,
+        260
+      ],
+      "id": "Call LM Studio"
+    },
+    {
+      "parameters": {
+        "responseBody": "={{$json}}",
+        "responseCode": 200
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        820,
+        260
+      ],
+      "id": "Respond"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Call LM Studio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call LM Studio": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "meta": {
+    "templateCredsSetup": []
+  },
+  "id": "LM Studio Chatbot (Webhook)"
+}
+

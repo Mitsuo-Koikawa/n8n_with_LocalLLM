@@ -1,0 +1,74 @@
+name: Bind Custom Domain + TLS (n8n)
+
+on:
+  workflow_dispatch:
+    inputs:
+      resourceGroup:
+        description: 'Azure Resource Group 名'
+        required: true
+      location:
+        description: 'Azure リージョン (例: japaneast)'
+        required: true
+        default: 'japaneast'
+      appServicePlan:
+        description: 'App Service Plan 名'
+        required: true
+      appName:
+        description: 'Web App 名'
+        required: true
+      hostname:
+        description: 'カスタムドメイン (例: n8n.example.com)'
+        required: true
+
+jobs:
+  bind:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Get serverFarm resource ID
+        id: getplan
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            RG='${{ github.event.inputs.resourceGroup }}'
+            PLAN='${{ github.event.inputs.appServicePlan }}'
+            PLAN_ID=$(az appservice plan show -g "$RG" -n "$PLAN" --query id -o tsv)
+            echo "plan_id=$PLAN_ID" >> $GITHUB_OUTPUT
+
+      - name: Add custom domain (validate DNS beforehand)
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            set -e
+            RG='${{ github.event.inputs.resourceGroup }}'
+            APP='${{ github.event.inputs.appName }}'
+            HOST='${{ github.event.inputs.hostname }}'
+            # 事前に A/CNAME レコードでドメイン検証が必要
+            az webapp config hostname add -g "$RG" -n "$APP" --hostname "$HOST"
+
+      - name: Upload certificate and bind SNI
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            set -e
+            RG='${{ github.event.inputs.resourceGroup }}'
+            LOC='${{ github.event.inputs.location }}'
+            APP='${{ github.event.inputs.appName }}'
+            HOST='${{ github.event.inputs.hostname }}'
+            PLAN_ID='${{ steps.getplan.outputs.plan_id }}'
+            az deployment group create \
+              -g "$RG" \
+              -f infra/custom-domain.bicep \
+              -p location="$LOC" appName="$APP" serverFarmResourceId="$PLAN_ID" hostname="$HOST" \
+                 pfxBlob='${{ secrets.CUSTOM_DOMAIN_PFX_BASE64 }}' pfxPassword='${{ secrets.CUSTOM_DOMAIN_PFX_PASSWORD }}'
+

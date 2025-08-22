@@ -1,0 +1,39 @@
+name: CI-CD (n8n workflow)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'workflows/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/deploy-workflow.js'
+  workflow_dispatch: {}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Run unit tests
+        run: node tests/run_tests.js
+
+  deploy-workflow:
+    needs: test
+    runs-on: ubuntu-latest
+    if: ${{ needs.test.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Deploy n8n workflow via API
+        env:
+          N8N_BASE_URL: ${{ secrets.N8N_BASE_URL }}
+          N8N_API_KEY: ${{ secrets.N8N_API_KEY }}
+          WORKFLOW_FILE: workflows/lmstudio-chatbot.json
+        run: node scripts/deploy-workflow.js
+

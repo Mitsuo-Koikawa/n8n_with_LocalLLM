@@ -1,0 +1,83 @@
+name: Provision Azure App Service (n8n)
+
+on:
+  workflow_dispatch:
+    inputs:
+      resourceGroup:
+        description: 'Azure Resource Group 名'
+        required: true
+      location:
+        description: 'Azure リージョン (例: japaneast)'
+        required: true
+        default: 'japaneast'
+      appServicePlan:
+        description: 'App Service Plan 名'
+        required: true
+        default: 'n8n-plan'
+      appName:
+        description: 'Web App 名 (DNS に利用)'
+        required: true
+      n8nHost:
+        description: '公開ホスト名 (例: <appName>.azurewebsites.net)'
+        required: true
+      tenantId:
+        description: 'Entra ID Tenant ID'
+        required: true
+      aadClientId:
+        description: 'Entra ID (アプリ登録) Client ID'
+        required: true
+      requireAuth:
+        description: 'App Service 認証を必須化する (true/false)'
+        required: false
+        default: 'false'
+
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Create resource group (if not exists)
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            set -e
+            RG='${{ github.event.inputs.resourceGroup }}'
+            LOC='${{ github.event.inputs.location }}'
+            az group create -n "$RG" -l "$LOC"
+
+      - name: Deploy bicep
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            set -e
+            RG='${{ github.event.inputs.resourceGroup }}'
+            LOC='${{ github.event.inputs.location }}'
+            PLAN='${{ github.event.inputs.appServicePlan }}'
+            APP='${{ github.event.inputs.appName }}'
+            HOST='${{ github.event.inputs.n8nHost }}'
+            TID='${{ github.event.inputs.tenantId }}'
+            AAD_ID='${{ github.event.inputs.aadClientId }}'
+            REQ_AUTH='${{ github.event.inputs.requireAuth }}'
+            az deployment group create \
+              -g "$RG" \
+              -f infra/appservice.bicep \
+              -p location="$LOC" appServicePlanName="$PLAN" appName="$APP" n8nHost="$HOST" n8nEncryptionKey='${{ secrets.N8N_ENCRYPTION_KEY }}' \
+                 tenantId="$TID" aadClientId="$AAD_ID" aadClientSecret='${{ secrets.N8N_AAD_CLIENT_SECRET }}' requireAuth=$REQ_AUTH
+
+      - name: Output URL
+        uses: azure/cli@v2
+        with:
+          inlineScript: |
+            APP='${{ github.event.inputs.appName }}'
+            URL=$(az webapp show -n "$APP" -g '${{ github.event.inputs.resourceGroup }}' --query defaultHostName -o tsv)
+            echo "n8n URL: https://$URL"
